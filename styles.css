@@ -267,7 +267,15 @@ body.pushed .tabbar { display: none; }
   transform: translateX(-50%); max-width: calc(100% - 28px);
   background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 14px; font-size: 15px;
   animation: fade .2s ease;
+  display: flex; align-items: center; gap: 14px; width: max-content;
 }
+.toast-act { color: inherit; font-weight: 700; font-size: 15px; padding: 4px 0; white-space: nowrap; text-decoration: underline; text-underline-offset: 3px; }
+.bulk-row .check {
+  flex: none; width: 24px; height: 24px; border-radius: 8px; border: 2px solid var(--line);
+  display: grid; place-items: center; color: #000;
+}
+.bulk-row.on .check { background: var(--accent); border-color: var(--accent); }
+.bulk-row .check .i { width: 16px; height: 16px; }
 .sync {
   position: fixed; top: calc(64px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); z-index: 7;
   width: max-content; max-width: calc(100% - 32px);

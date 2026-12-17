@@ -10,6 +10,19 @@
     return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(fromLink) ? fromLink : (CONFIG.apiUrl || '');
   })();
   const DEMO = !(tg && tg.initData);
+  // Екран, на якому відкрити додаток: кнопки бота передають ?screen=add|day|month|history|cat (&d, &m, &name),
+  // посилання t.me/...?startapp= — add, m2026-11, d2026-11-05 (там дозволені лише латиниця, цифри, _ і -).
+  const LINK = (() => {
+    const q = new URLSearchParams(location.search);
+    const link = { screen: q.get('screen') || '', d: q.get('d') || '', m: q.get('m') || '', name: q.get('name') || '' };
+    const sp = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+    if (!link.screen && sp) {
+      if (sp === 'add') link.screen = 'add';
+      else if (/^m\d{4}-\d{2}$/.test(sp)) Object.assign(link, { screen: 'month', m: sp.slice(1) });
+      else if (/^d\d{4}-\d{2}-\d{2}$/.test(sp)) Object.assign(link, { screen: 'day', d: sp.slice(1) });
+    }
+    return link;
+  })();
 
   const EXPENSE = 'Витрата';
   const INCOME = 'Дохід';
@@ -21,6 +34,7 @@
   const USER_COLORS = ['var(--accent)', 'var(--muted)', '#A78BFA', '#F59E0B'];
   const FALLBACK = { [EXPENSE]: 'Інше', [INCOME]: 'Інші доходи' };
   const THEME_KEY = 'dombukh:theme';
+  const START_ADD_KEY = 'dombukh:startAdd';
   const TOP_CATS = 8;
 
   const state = {
@@ -63,6 +77,7 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
     pencil: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     x: '<path d="M18 6L6 18M6 6l12 12"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
   };
   function icon(name) { return '<svg class="i" viewBox="0 0 24 24" aria-hidden="true">' + IC[name] + '</svg>'; }
@@ -139,12 +154,18 @@
   }
 
   let toastTimer;
-  function toast(text) {
+  /** Коротке повідомлення внизу; з action ({ label, run }) — ще й кнопка, напр. «Скасувати», і довше на екрані. */
+  function toast(text, action) {
     const el = $('#toast');
-    el.textContent = text;
+    el.innerHTML = '<span>' + esc(text) + '</span>' + (action ? '<button class="toast-act" type="button">' + esc(action.label) + '</button>' : '');
+    el.onclick = action ? e => {
+      if (!e.target.closest('.toast-act')) return;
+      el.hidden = true;
+      action.run();
+    } : null;
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 2200);
+    toastTimer = setTimeout(() => { el.hidden = true; }, action ? 5000 : 2200);
   }
 
   function confirmBox(text) {
@@ -786,12 +807,49 @@
       '<div class="row"><span class="ico">👥</span><span class="row-main"><div class="row-title">Учасники</div>' +
       '<div class="row-sub">' + esc(orderedUsers().join(', ')) + '</div></span><span class="row-end mu">' + state.users.length + '</span></div>' +
       '</div></section>' +
+      quickAccessHtml() +
       '<div class="label">Дані</div><section class="card"><div class="rows">' +
       '<button class="row" data-action="sync-now"><span class="ico">' + icon('refresh') + '</span><span class="row-main"><div class="row-title">Оновити дані</div>' +
       '<div class="row-sub">' + (state.syncedAt ? 'оновлено ' + timeLabel(state.syncedAt) : 'з таблиці') + '</div></span></button>' +
       '</div></section>' +
       (DEMO ? '<p class="hint">Демо-режим: дані вигадані й живуть до перезавантаження.</p>' : '');
     return { title: 'Налаштування', body: html };
+  }
+
+  // ── Швидкий доступ: ярлик на домашньому екрані (Telegram 8.0+) і старт одразу з додавання ──
+  const homeScreen = { status: '' }; // unsupported | unknown | added | missed
+  function homeScreenSupported() {
+    return !!(tg && tg.addToHomeScreen && tg.isVersionAtLeast && tg.isVersionAtLeast('8.0'));
+  }
+  function checkHomeScreen() {
+    if (!homeScreenSupported() || DEMO) return;
+    try {
+      tg.checkHomeScreenStatus(st => {
+        homeScreen.status = st;
+        if (current().name === 'settings') render();
+      });
+      tg.onEvent('homeScreenAdded', () => {
+        homeScreen.status = 'added';
+        toast('Ярлик додано 👌');
+        if (current().name === 'settings') render();
+      });
+    } catch (e) { /* старі клієнти */ }
+  }
+
+  function quickAccessHtml() {
+    const canAdd = homeScreenSupported() && homeScreen.status !== 'unsupported';
+    const added = homeScreen.status === 'added';
+    const on = startOnAdd();
+    return '<div class="label">Швидкий доступ</div><section class="card"><div class="rows">' +
+      (canAdd || DEMO
+        ? '<button class="row" data-action="home-add"' + (added ? ' disabled' : '') + '><span class="ico">📲</span><span class="row-main"><div class="row-title">Ярлик на домашньому екрані</div>' +
+          '<div class="row-sub">' + (added ? 'Уже додано' : 'Відкривати Дом.бух однією іконкою') + '</div></span>' +
+          '<span class="row-end mu">' + (added ? '✓' : '›') + '</span></button>'
+        : '') +
+      '<button class="row" data-action="start-add" aria-pressed="' + on + '"><span class="ico">➕</span><span class="row-main"><div class="row-title">Відкривати з додавання</div>' +
+      '<div class="row-sub">Одразу шторка нової витрати</div></span>' +
+      '<span class="row-end" style="color:' + (on ? 'var(--accent-ink)' : 'var(--muted)') + '">' + (on ? 'Увімк.' : 'Вимк.') + '</span></button>' +
+      '</div></section>';
   }
 
   // ── Категорії й ключові слова ──
@@ -830,7 +888,7 @@
     $('#sheet-backdrop').hidden = false;
     if (fresh) history.pushState({ d: depth() }, '');
     updateBackButton();
-    if (state.sheet.kind !== 'month') showMainButton();
+    if (state.sheet.kind !== 'month' && state.sheet.kind !== 'bulk') showMainButton();
   }
 
   /** Закрити шторку кнопкою, тапом по фону чи після збереження: через історію, щоб «назад» не розсинхронізувався. */
@@ -1004,6 +1062,7 @@
     const k = state.sheet.kind;
     if (k === 'cat') renderCatSheet();
     else if (k === 'month') renderMonthSheet();
+    else if (k === 'bulk') renderBulkSheet();
     else renderOpSheet();
   }
 
@@ -1105,6 +1164,7 @@
         const r = await api('update', { op });
         replaceOp(op.id, r.op);
         saveCache();
+        if (old.category !== r.op.category) offerSimilar(r.op);
       } catch (e) {
         replaceOp(op.id, old);
         toast('Не вдалося зберегти 😕');
@@ -1130,6 +1190,91 @@
     const idx = state.ops.findIndex(o => o.id === id);
     if (idx >= 0) state.ops[idx] = op;
     render();
+  }
+
+  // ───────── Масова зміна категорії ─────────
+  // Після зміни категорії одного запису пропонуємо так само перенести схожі: ті, що мають те саме перше слово
+  // в коментарі. Варіанти («Bolt», «Bolt Food») окремими рядками з галочками; увімкнений лише точно такий самий.
+
+  /** Значущі слова коментаря: без хвоста «· картка», суми у валюті в дужках, цифр і коротких уривків на кшталт «eu», «o». */
+  function commentSig(comment) {
+    return String(comment || '').toLowerCase().split(' · ')[0]
+      .replace(/\([^)]*\)/g, ' ')
+      .split(/[^a-zа-яіїєґ'ʼ’]+/i).filter(w => w.length >= 3).join(' ');
+  }
+
+  function offerSimilar(op) {
+    const sig = commentSig(op.comment);
+    if (!sig || op.category === 'Секрет') return;
+    const first = sig.split(' ')[0];
+    const groups = new Map();
+    sortOps(state.ops).forEach(o => {
+      if (o.id === op.id || o.pending || o.type !== op.type || o.category === op.category || o.category === 'Секрет') return;
+      const s = commentSig(o.comment);
+      if (s.split(' ')[0] !== first) return;
+      if (!groups.has(s)) groups.set(s, { sig: s, label: o.comment.split(' · ')[0], ops: [], on: s === sig });
+      groups.get(s).ops.push(o);
+    });
+    if (!groups.size || state.sheet) return;
+    const list = [...groups.values()].sort((a, b) => (b.on - a.on) || (b.ops.length - a.ops.length));
+    state.sheet = { kind: 'bulk', category: op.category, comment: op.comment, groups: list };
+    renderSheet();
+    showSheetLayer();
+  }
+
+  function renderBulkSheet() {
+    const s = state.sheet;
+    const meta = catMeta(s.category);
+    const n = s.groups.filter(g => g.on).reduce((k, g) => k + g.ops.length, 0);
+    $('#sheet').innerHTML =
+      '<div class="grabber"></div>' +
+      '<div class="sheet-title"><h3>Схожі записи</h3><button data-action="close-sheet">Закрити</button></div>' +
+      '<p class="hint" style="margin:0 0 6px">Перенести також у ' + esc((meta.emoji ? meta.emoji + ' ' : '') + s.category) + ':</p>' +
+      '<div class="rows">' + s.groups.map((g, i) => {
+        const from = [...new Set(g.ops.map(o => o.category))].join(', ');
+        return '<button class="row bulk-row' + (g.on ? ' on' : '') + '" data-action="bulk-toggle" data-i="' + i + '" aria-pressed="' + g.on + '">' +
+          '<span class="check">' + (g.on ? icon('check') : '') + '</span>' +
+          '<span class="row-main"><div class="row-title">' + esc(g.label || g.sig) + '</div>' +
+          '<div class="row-sub">' + g.ops.length + ' ' + plural(g.ops.length, 'запис', 'записи', 'записів') + ' · ' + money(sum(g.ops)) + ' · з ' + esc(from) + '</div></span></button>';
+      }).join('') + '</div>' +
+      '<p class="hint" style="margin:8px 0">Нові записи «' + esc(commentSig(s.comment).split(' ')[0]) + '» теж підуть сюди.</p>' +
+      '<button class="btn" data-action="bulk-apply"' + (n ? '' : ' disabled') + '>' + (n ? 'Перенести ' + n : 'Нічого не вибрано') + '</button>' +
+      '<button class="btn ghost" data-action="close-sheet">Не треба</button>';
+  }
+
+  async function applyBulk() {
+    const s = state.sheet;
+    const ops = s.groups.filter(g => g.on).flatMap(g => g.ops);
+    if (!ops.length) return;
+    const before = ops.map(o => ({ id: o.id, category: o.category }));
+    const setLocal = pairs => {
+      pairs.forEach(p => { const o = state.ops.find(x => x.id === p.id); if (o) o.category = p.category; });
+      render();
+    };
+    closeSheet();
+    haptic('success');
+    setLocal(ops.map(o => ({ id: o.id, category: s.category })));
+    try {
+      await api('bulkCategory', { changes: ops.map(o => ({ id: o.id, category: s.category })), learn: { comment: s.comment, category: s.category } });
+      saveCache();
+      toast('Перенесено ' + ops.length + ' в «' + s.category + '»', {
+        label: 'Скасувати',
+        run: async () => {
+          setLocal(before);
+          try {
+            await api('bulkCategory', { changes: before });
+            saveCache();
+            toast('Повернув як було');
+          } catch (e) {
+            toast('Не вдалося скасувати 😕');
+            sync(loadCache(), true);
+          }
+        },
+      });
+    } catch (e) {
+      setLocal(before);
+      toast('Не вдалося перенести 😕');
+    }
   }
 
   async function deleteFromSheet() {
@@ -1234,6 +1379,13 @@
       setTheme(el.dataset.mode);
       haptic('select');
       render();
+    } else if (a === 'home-add') {
+      if (DEMO || !homeScreenSupported()) toast('Працює в Telegram 8.0 і новіших');
+      else { try { tg.addToHomeScreen(); } catch (err) { toast('Не вдалося додати ярлик 😕'); } }
+    } else if (a === 'start-add') {
+      try { localStorage.setItem(START_ADD_KEY, startOnAdd() ? '0' : '1'); } catch (err) { /* ок */ }
+      haptic('select');
+      render();
     } else if (a === 'sync-now') {
       sync(loadCache(), true);
     } else if (a === 'add') {
@@ -1262,6 +1414,11 @@
       renderSheet();
     } else if (a === 'save') {
       saveSheet();
+    } else if (a === 'bulk-toggle') {
+      const g = state.sheet && state.sheet.groups[Number(el.dataset.i)];
+      if (g) { g.on = !g.on; haptic('select'); renderSheet(); }
+    } else if (a === 'bulk-apply') {
+      applyBulk();
     } else if (a === 'sync-retry') {
       if (state.me && el.classList.contains('warn')) sync(loadCache());
     } else if (a === 'reload') {
@@ -1296,6 +1453,42 @@
     }
   });
 
+  // ───────── Відкриття на потрібному екрані ─────────
+
+  function startOnAdd() {
+    try { return localStorage.getItem(START_ADD_KEY) === '1'; } catch (e) { return false; }
+  }
+
+  let linkApplied = false;
+  /** Один раз, коли вже є дані: відкриває екран із посилання або, якщо так налаштовано, шторку додавання. */
+  function applyLink() {
+    if (linkApplied) return;
+    linkApplied = true;
+    const L = LINK;
+    const okMonth = /^\d{4}-\d{2}$/.test(L.m);
+    const okDay = /^\d{4}-\d{2}-\d{2}$/.test(L.d);
+    if (L.screen === 'add') return openSheet();
+    if (L.screen === 'day' && okDay) {
+      Object.assign(state, { tab: 'history', histMode: 'days', histFilter: 'all', month: L.d.slice(0, 7), histDay: L.d });
+      return render();
+    }
+    if (L.screen === 'month' && okMonth) {
+      Object.assign(state, { tab: 'overview', month: L.m });
+      return render();
+    }
+    if (L.screen === 'history') {
+      Object.assign(state, { tab: 'history', histMode: 'days', histFilter: 'all', histDay: null });
+      return render();
+    }
+    if (L.screen === 'cat') {
+      if (okMonth) state.month = L.m;
+      // Категорію могли перейменувати після того, як бот надіслав кнопку: тоді просто огляд.
+      if (state.categories.some(c => c.name === L.name)) return push({ name: 'category', cat: L.name });
+      return render();
+    }
+    if (startOnAdd()) openSheet();
+  }
+
   // ───────── Старт ─────────
 
   function fatal(html) {
@@ -1314,6 +1507,7 @@
       try { if (tg.disableVerticalSwipes) tg.disableVerticalSwipes(); } catch (e) { /* ок */ }
       if (tg.BackButton) tg.BackButton.onClick(goBack);
       if (useMainButton) tg.MainButton.onClick(onMainButton);
+      checkHomeScreen();
     }
     if (!DEMO && !API_URL) {
       return fatal('<div class="big">⚙️</div><p>Не знаю адреси вашої таблиці. Запустіть <code>connectBot</code> в Apps Script і відкрийте додаток знову.</p>');
@@ -1324,6 +1518,7 @@
       applyData(cached);
       state.syncedAt = cached.savedAt || 0;
       render();
+      applyLink();
     }
     sync(cached);
   }
@@ -1345,6 +1540,7 @@
         applyData(data);
         saveCache();
         render();
+        applyLink();
         if (cached) setSync('ok', '✓ Оновлено');
       }
     } catch (e) {
@@ -1492,6 +1688,10 @@
           ops.forEach(o => { if (o.category === p.name) o.category = fb; });
           categories.splice(i, 1);
           return delay({ ok: true, categories: categories.map(x => Object.assign({}, x)) });
+        }
+        if (action === 'bulkCategory') {
+          (p.changes || []).forEach(c => { const o = ops.find(x => x.id === c.id); if (o) o.category = c.category; });
+          return delay({ ok: true, changed: (p.changes || []).length });
         }
         if (action === 'delete') {
           ops = ops.filter(o => o.id !== p.id);
